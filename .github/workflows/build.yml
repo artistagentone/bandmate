@@ -1,0 +1,78 @@
+name: Build
+
+# Builds Bandmate on Apple Silicon. The installer is encrypted before upload: this repository
+# is public, so an unencrypted artifact would be a free download of a paid app.
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: 2adbefaa4d312f8f795deb201d239560e58370eb
+
+jobs:
+  macos:
+    name: Apple Silicon
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Test the connection and the paid lock
+        run: node --test tests/bridge.test.mjs
+      - name: Fetch Google's source and apply Bandmate
+        run: |
+          git init -q magenta
+          git -C magenta fetch -q --depth 1 https://github.com/magenta/magenta-realtime "$UPSTREAM"
+          git -C magenta checkout -q FETCH_HEAD
+          python3 apply.py magenta
+      - name: Tools
+        run: |
+          brew install ninja
+          xcodebuild -downloadComponent MetalToolchain || true
+      - name: Build
+        run: |
+          cmake -G Ninja -S magenta -B magenta/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build magenta/build --target deploy_mrt3_hello_a2a
+      - name: Start it and check the lock
+        run: |
+          set -euo pipefail
+          app="$HOME/Applications/Bandmate.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/hello_a2a" --skip_model_load > app.log 2>&1 &
+          for _ in $(seq 60); do
+            if answer="$(curl -sf http://127.0.0.1:18950/v1/handshake)"; then break; fi
+            sleep 2
+          done
+          echo "${answer:-no answer}"
+          grep -q '"app":"bandmate"' <<<"${answer:-}"
+          grep -q '"unlocked":false' <<<"$answer"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
+            -d '{"type":"togglePlay"}' http://127.0.0.1:18950/v1/message)"
+          [ "$code" = 403 ]
+      - name: App output
+        if: always()
+        run: cat app.log 2>/dev/null || true
+      - name: Package, encrypted
+        env:
+          KEY: ${{ secrets.ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY" ] || { echo "::error::ARTIFACT_KEY is not set"; exit 1; }
+          mkdir dmg
+          ditto "$HOME/Applications/Bandmate.app" dmg/Bandmate.app
+          cp LICENSE NOTICE dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -quiet -volname Bandmate -srcfolder dmg -format UDZO Bandmate-arm64.dmg
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in Bandmate-arm64.dmg -out Bandmate-arm64.dmg.enc -pass env:KEY
+          rm Bandmate-arm64.dmg
+      - uses: actions/upload-artifact@v6
+        with:
+          name: bandmate-arm64-encrypted
+          path: Bandmate-arm64.dmg.enc
+          retention-days: 30

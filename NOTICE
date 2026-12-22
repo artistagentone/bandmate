@@ -1,0 +1,9 @@
+Bandmate
+Copyright 2026 AgentOne, Inc.
+
+Built from Magenta RealTime (examples/hello_a2a), Copyright 2026 Google LLC, Apache License 2.0:
+https://github.com/magenta/magenta-realtime/tree/2adbefaa4d312f8f795deb201d239560e58370eb
+
+Changes: the Agent One connection and paid-access check (src/), the Bandmate screen (ui/), the
+app's name and identifier, and no update check against Google's releases. Not a Google product.
+The model files are downloaded separately under their own terms.
