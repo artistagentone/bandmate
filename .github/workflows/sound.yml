@@ -1,0 +1,94 @@
+name: Sound
+
+# Loads the music model, records what Bandmate plays along to two songs, then presses play in the
+# app itself with a test pass. The app built here trusts a throwaway key and is never uploaded.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/sound]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: 2adbefaa4d312f8f795deb201d239560e58370eb
+  MODEL: https://huggingface.co/google/magenta-realtime-3/resolve/mrt3-3.0.0
+
+jobs:
+  record:
+    name: Record
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Machine
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          system_profiler SPDisplaysDataType SPAudioDataType | head -40
+          df -h /
+      - name: Fetch Google's source and apply Bandmate
+        run: |
+          git init -q magenta
+          git -C magenta fetch -q --depth 1 https://github.com/magenta/magenta-realtime "$UPSTREAM"
+          git -C magenta checkout -q FETCH_HEAD
+          python3 apply.py magenta
+          node tests/sound/pass.mjs "$RUNNER_TEMP/key.json" "$RUNNER_TEMP/pass.json"
+          python3 tests/sound/prepare.py magenta "$RUNNER_TEMP/key.json"
+      - name: Music model
+        run: |
+          home="$HOME/Documents/Magenta/magenta-rt-v3"
+          for f in models/mrt3_base/mrt3_base.mlxfn models/mrt3_base/mrt3_base_state.safetensors \
+            resources/musiccoca/{audio_preprocessor.tflite,mapper.tflite,music_encoder.tflite,pretrained_vector_quantizer.tflite,spm.model,text_encoder.tflite} \
+            resources/spectrostream/{decoder.safetensors,encoder.safetensors,quantizer.safetensors,spectrostream_encoder.mlxfn,spectrostream_encoder_step.mlxfn,spectrostream_encoder_step_state.safetensors}; do
+            mkdir -p "$home/$(dirname "$f")"; echo "$MODEL/$f"; echo "  output=$home/$f"
+          done | tee urls.txt | grep -c output=
+          sed 's/^https.*/url="&"/; s/^  output=\(.*\)/output="\1"/' urls.txt > curl.txt
+          curl -fsSL --retry 5 --parallel --parallel-max 6 -K curl.txt
+          du -sh "$home"/*
+      - name: Tools
+        run: |
+          brew install ninja
+          xcodebuild -downloadComponent MetalToolchain || true
+      - name: Build
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: |
+          cmake -G Ninja -S magenta -B magenta/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build magenta/build --target bandmate_sound_test deploy_mrt3_hello_a2a
+      - name: Record two songs
+        run: |
+          set -uo pipefail
+          home="$HOME/Documents/Magenta/magenta-rt-v3"
+          test="$(find magenta/build -type f -name bandmate_sound_test)"
+          mkdir out; status=0
+          "$test" "$home" 20 magenta/examples/hello_a2a/demo/demo1.m4a 6 "deep house, warm bass, drum machine" "$PWD/out/one.wav" 2>&1 | tee out/one.log || status=1
+          "$test" "$home" 20 magenta/examples/hello_a2a/demo/demo2.m4a 1 "punchy techno drums" "$PWD/out/two.wav" 2>&1 | tee out/two.log || status=1
+          exit $status
+      - name: Press play in the app
+        if: always()
+        run: |
+          set -uo pipefail
+          home="$HOME/Documents/Magenta/magenta-rt-v3"; at=http://127.0.0.1:18950
+          MRT_LOG_STEP_STATS=1 "$HOME/Applications/Bandmate.app/Contents/MacOS/hello_a2a" \
+            --input_file="$PWD/magenta/examples/hello_a2a/demo/demo1.m4a" "$home/models/mrt3_base" \
+            "$home/resources/spectrostream/spectrostream_encoder_step.mlxfn" > out/app.log 2>&1 &
+          for _ in $(seq 60); do curl -sf $at/v1/handshake && break; sleep 2; done; echo
+          for _ in $(seq 120); do grep -q 'Priming ring' out/app.log && break; sleep 2; done; sleep 20
+          curl -s -H 'content-type: application/json' -d '{"type":"togglePlay"}' $at/v1/message; echo " without a pass"
+          curl -s -H 'content-type: application/json' -d @"$RUNNER_TEMP/pass.json" $at/v1/session; echo " with a pass"
+          curl -s -H 'content-type: application/json' -d '{"type":"togglePlay"}' $at/v1/message; echo " play"
+          before=$(wc -l < out/app.log)
+          for _ in $(seq 150); do tail -n +$((before + 1)) out/app.log | grep -qi 'step' && break; sleep 2; done
+          screencapture -x out/app.png || true
+          tail -40 out/app.log
+          kill %1
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: sound
+          path: out
+          retention-days: 7
