@@ -36,8 +36,10 @@ jobs:
           brew install ninja
           xcodebuild -downloadComponent MetalToolchain || true
       - name: Build
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
-          cmake -G Ninja -S magenta -B magenta/build -DCMAKE_BUILD_TYPE=Release
+          cmake -G Ninja -S magenta -B magenta/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build magenta/build --target deploy_mrt3_hello_a2a
       - name: Start it and check the lock
         run: |
