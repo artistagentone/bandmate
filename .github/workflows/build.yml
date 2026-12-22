@@ -16,7 +16,7 @@ env:
 jobs:
   macos:
     name: Apple Silicon
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
