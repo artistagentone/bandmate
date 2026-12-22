@@ -57,6 +57,7 @@ test("bandmate plays only for a paid Agent One account", async () => {
     }
     assert.equal((await call("POST", "/v1/session", { pass: pass() }, { origin: "https://evil.example" }))[0], 403);
     assert.equal((await call("GET", "/v1/handshake", null, { host: "evil.example" }))[0], 403);
+    assert.equal((await call("POST", "/v1/session", { pass: pass({ plan: "vip", capabilities: ["core.office", "bandmate.studio"] }) }))[0], 200, "All Access");
     assert.equal((await call("POST", "/v1/session", { pass: pass() }))[0], 200);
     assert.equal((await call("POST", "/v1/message", { type: "togglePlay" }))[0], 200);
     await new Promise((r) => setTimeout(r, 300));
